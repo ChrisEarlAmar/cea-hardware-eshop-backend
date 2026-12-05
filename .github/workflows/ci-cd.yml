@@ -1,4 +1,8 @@
-name: Backend CI/CD
+name: Backend CI
+
+# Verifies the API and builds its container image. Deployment is a separate,
+# manually started workflow (deploy.yml) that stays inactive until the target
+# environment is configured on purpose.
 
 on:
   pull_request:
@@ -9,18 +13,30 @@ permissions:
   contents: read
 
 concurrency:
-  group: backend-${{ github.ref }}
+  group: backend-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: cea_eshop_ci
+          MYSQL_USER: cea_app
+          MYSQL_PASSWORD: ci-only-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite
+          extensions: pdo_sqlite, pdo_mysql, bcmath, intl, mbstring, zip
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -31,29 +47,55 @@ jobs:
       - run: php artisan test
       - run: npm ci
       - run: npm run build
-      - run: docker build --tag cea-hardware-eshop-api:test .
+      # The unit tests run on SQLite. This applies every migration to the same
+      # MySQL major version production uses, and then exercises the first-
+      # install commands against it, so MySQL-only failures show up here.
+      - name: Migrate and first-install smoke test on MySQL 8.4
         env:
-          DOCKER_BUILDKIT: 1
+          APP_ENV: production
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: cea_eshop_ci
+          DB_USERNAME: cea_app
+          DB_PASSWORD: ci-only-password
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          STAFF_PASSWORD: ci-only-staff-password
+        run: |
+          export APP_KEY="base64:$(openssl rand -base64 32)"
+          php artisan migrate --force
+          php artisan migrate --force   # a second run must be a harmless no-op
+          php artisan eshop:create-staff ci@example.org "CI Staff" --no-interaction
 
-  deploy:
+  image:
     needs: verify
-    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Pushing is opt-in: set the repository variable PUBLISH_IMAGES=true.
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true' }}
     steps:
-      - name: Configure SSH
-        env:
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: Deploy backend
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-        run: |
-          ssh "$DEPLOY_USER@$DEPLOY_HOST" "set -eu; git -C '$DEPLOY_ROOT/cea-hardware-eshop-backend' pull --ff-only; cd '$DEPLOY_ROOT/cea-hardware-eshop-backend/deploy'; docker compose up -d --build migrate api queue gateway"
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Compute image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cea-hardware-eshop-backend" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Always builds (so a broken Dockerfile fails the pull request); only
+      # pushes on main when publishing is enabled. Tags are the full commit
+      # SHA, never "latest", so every release is traceable and reproducible.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run an artisan command inside the running api container as www-data (the
+# same user as PHP-FPM, so files it writes stay usable by the web app).
+#   scripts/artisan eshop:seed-catalog
+#   scripts/artisan eshop:create-staff you@example.com "Your Name"
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_env_file
+dc exec -u www-data api php artisan "$@"

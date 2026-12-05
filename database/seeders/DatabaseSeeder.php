@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Account;
 use App\Models\AccountPrice;
 use App\Models\Address;
+use App\Models\Category;
 use App\Models\Coupon;
 use App\Models\ProductVariant;
 use App\Models\User;
@@ -21,6 +22,18 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        // Demo accounts include a staff admin on a published email address,
+        // so this is for an empty development/portfolio database only. The
+        // real first-install path is `eshop:seed-catalog` plus
+        // `eshop:create-staff`; see deploy/README.md.
+        if (User::query()->exists()) {
+            throw new \RuntimeException('Refusing to seed demo accounts: this database already has users. Demo seeding is for an empty database only.');
+        }
+
+        if (app()->isProduction() && ! filter_var(env('ALLOW_DEMO_SEED', false), FILTER_VALIDATE_BOOLEAN)) {
+            throw new \RuntimeException('Refusing to create demo accounts (including a staff admin with a published email address) in production. Set ALLOW_DEMO_SEED=true to confirm this is intended.');
+        }
+
         $demoUserPassword = env('DEMO_USER_PASSWORD');
         $demoStaffPassword = env('DEMO_STAFF_PASSWORD');
 
@@ -48,7 +61,11 @@ class DatabaseSeeder extends Seeder
                 'is_staff' => true,
             ]);
 
-            $this->call(CatalogSeeder::class);
+            // Keep working when the catalog was already installed on its own
+            // with `eshop:seed-catalog`.
+            if (! Category::query()->exists()) {
+                $this->call(CatalogSeeder::class);
+            }
 
             // A demo account with a negotiated price, so account-specific
             // pricing has something real to check manually: Test User should

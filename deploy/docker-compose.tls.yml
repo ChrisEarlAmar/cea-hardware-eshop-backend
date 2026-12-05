@@ -1,0 +1,12 @@
+# Adds HTTPS to the gateway. Needs a certificate for a name you control; see
+# README, "HTTPS". Certificates are mounted read-only from the host.
+#
+#   scripts/dc -f docker-compose.yml -f docker-compose.tls.yml up -d gateway
+services:
+  gateway:
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx.tls.conf:/etc/nginx/nginx.conf:ro
+      - ${TLS_CERT_DIR:?set TLS_CERT_DIR to the folder holding fullchain.pem and privkey.pem}:/etc/nginx/tls:ro
+      - ${TLS_WEBROOT:-/var/www/certbot}:/var/www/certbot:ro

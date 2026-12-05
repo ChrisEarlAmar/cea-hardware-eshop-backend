@@ -41,7 +41,11 @@ return [
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
-            'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
+            // PUBLIC_DISK_URL=/storage (set by the deployment) stores
+            // root-relative URLs, so product images keep working when the
+            // host's public IP or domain changes. Locally it defaults to an
+            // absolute URL built from APP_URL, as before.
+            'url' => env('PUBLIC_DISK_URL', rtrim(env('APP_URL', 'http://localhost'), '/').'/storage'),
             'visibility' => 'public',
             'throw' => false,
             'report' => false,

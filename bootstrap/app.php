@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -26,6 +27,26 @@ return Application::configure(basePath: dirname(__DIR__))
         // Laravel's default 60-requests/minute-per-user-or-IP limiter,
         // applied to every api/* route via the "api" middleware group.
         $middleware->throttleApi();
+
+        // Laravel sits behind the Nginx gateway (and, later, possibly a TLS
+        // terminator), so REMOTE_ADDR is the proxy, not the client. Trusting
+        // the proxy's forwarded headers is what makes $request->ip() (rate
+        // limiting, login lockout), $request->secure() (HSTS) and generated
+        // URLs reflect the real request. Only private/loopback ranges are
+        // trusted by default: the API container is never published, so the
+        // only peers it sees are other containers. Override with a
+        // comma-separated TRUSTED_PROXIES list, or '*' only if you are sure
+        // nothing untrusted can reach the app directly.
+        $middleware->trustProxies(
+            at: array_values(array_filter(array_map('trim', explode(',', (string) env(
+                'TRUSTED_PROXIES',
+                '127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
+            ))))),
+            headers: Request::HEADER_X_FORWARDED_FOR
+                | Request::HEADER_X_FORWARDED_HOST
+                | Request::HEADER_X_FORWARDED_PORT
+                | Request::HEADER_X_FORWARDED_PROTO,
+        );
 
         $middleware->prepend(RequestId::class);
         $middleware->append(SecurityHeaders::class);

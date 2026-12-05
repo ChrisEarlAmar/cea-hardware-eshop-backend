@@ -29,7 +29,8 @@ class AppServiceProvider extends ServiceProvider
         // ->throttleApi() in bootstrap/app.php) - keyed by authenticated
         // user when there is one, falling back to IP for guests.
         RateLimiter::for('api', function (Request $request) {
-            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(config('app.api_rate_limit_per_minute'))
+                ->by($request->user()?->id ?: $request->ip());
         });
 
         // Keyed by email+IP together, not just IP: a credential-stuffing

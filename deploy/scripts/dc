@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# `docker compose` with this project's env files, from the right directory.
+#   scripts/dc ps
+#   scripts/dc logs --tail=100 api
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_env_file
+dc "$@"

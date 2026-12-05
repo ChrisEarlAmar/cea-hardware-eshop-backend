@@ -91,6 +91,14 @@ return [
     |
     */
 
+    /*
+    | Requests per minute allowed per visitor (per signed-in user, else per IP)
+    | on the general API limiter. One storefront page view makes several API
+    | calls, so deployments behind the Next.js frontend usually raise this.
+    | The login/registration/password-reset limiter is separate and unchanged.
+    */
+    'api_rate_limit_per_minute' => max(1, (int) env('API_RATE_LIMIT_PER_MINUTE', 60)),
+
     'locale' => env('APP_LOCALE', 'en'),
 
     'fallback_locale' => env('APP_FALLBACK_LOCALE', 'en'),

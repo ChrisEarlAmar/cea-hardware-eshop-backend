@@ -26,4 +26,6 @@ docker build -t cea-hardware-eshop-api:test .
 
 ## Deployment
 
-The [deployment runbook](deploy/README.md) is the source of truth for the two-repository Docker Compose stack, Nginx routing, AWS Free plan eligibility check, EC2 bootstrap, and the disabled-by-default GitHub Actions deployment step. Do not commit `deploy/.env` or other real credentials.
+The [deployment runbook](deploy/README.md) is the source of truth for the two-repository Docker Compose stack, Nginx routing, the AWS Free plan eligibility check, EC2 bootstrap, first install, and the disabled-by-default GitHub Actions deployment. Related: [release and version compatibility rules](deploy/RELEASES.md) and [backup, restore and recovery](deploy/RECOVERY.md).
+
+Production images are built by CI, never on the server, and tagged `sha-<commit>`. The stack never seeds data when it starts: the catalogue and the first staff account are created with `php artisan eshop:seed-catalog` and `php artisan eshop:create-staff` (see the runbook). Do not commit `deploy/.env` or other real credentials.

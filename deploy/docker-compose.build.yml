@@ -1,0 +1,23 @@
+# Local/offline use only: builds both images from the sibling repositories
+# instead of pulling release images. Not for the 2 GiB production host.
+#
+#   scripts/dc -f docker-compose.yml -f docker-compose.build.yml up --build
+services:
+  migrate:
+    image: cea-hardware-eshop-api:local
+    build:
+      context: ..
+      dockerfile: Dockerfile
+  api:
+    image: cea-hardware-eshop-api:local
+  queue:
+    image: cea-hardware-eshop-api:local
+  scheduler:
+    image: cea-hardware-eshop-api:local
+  frontend:
+    image: cea-hardware-eshop-next:local
+    build:
+      context: ../../cea-hardware-eshop-next
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}

@@ -1,12 +1,38 @@
+# Secrets and local state must never reach an image layer.
 .git
+.github
 .env
 .env.*
 !.env.example
+.phpunit.cache
+.phpunit.result.cache
+auth.json
+
+# Rebuilt inside the image.
 node_modules
 vendor
 public/build
 public/hot
 public/storage
+bootstrap/cache/*.php
+
+# Runtime data lives in volumes, not in the image.
 storage/logs
-bootstrap/cache
-.phpunit.cache
+storage/app/private
+storage/app/public/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+database/*.sqlite
+database/*.sqlite-journal
+
+# Not needed to run the application.
+tests
+phpunit.xml
+deploy
+*.md
+.editorconfig
+.gitattributes
+.gitignore
+Dockerfile
+.dockerignore

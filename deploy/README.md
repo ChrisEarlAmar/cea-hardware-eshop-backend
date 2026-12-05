@@ -1,56 +1,194 @@
 # CEA Hardware Eshop deployment
 
-This directory is the shared deployment layer; the frontend and Laravel API remain separate repositories. It starts five containers on one host: Next.js, Nginx, Laravel FPM, a Laravel queue worker, and MySQL. Only Nginx publishes a port. MySQL, Laravel, and the queue worker are private to the Docker network.
+This directory is the shared deployment layer for two separate repositories: the Laravel API (this repository) and the Next.js storefront (`cea-hardware-eshop-next`). It runs on one host as seven containers, and **only the Nginx gateway publishes a port**.
 
-## Local smoke test
+| Service | What it is | Memory cap |
+|---|---|---|
+| `gateway` | Nginx. Public :80 (and :443 with the TLS override). Internal :8080 is the Next.js to Laravel listener and is never published | 64 MiB |
+| `frontend` | Next.js standalone server | 512 MiB |
+| `api` | Laravel on PHP-FPM (4 workers max) | 640 MiB |
+| `queue` | `queue:work`: order/notification mail is queued | 256 MiB |
+| `scheduler` | `schedule:work`: hourly abandoned-cart reminders | 192 MiB |
+| `db` | MySQL 8.4, tuned for a 2 GiB host, never published | 640 MiB |
+| `migrate` | One-shot: waits for the database, runs `migrate --force`, exits | 256 MiB |
 
-Clone both repositories as siblings, then create the untracked environment file and generate an application key:
+The caps are ceilings, not reservations, and they add up to a little more than 2 GiB on purpose (the one-shot job and idle workers rarely use theirs). Real usage under Docker has not been measured yet: after the first deploy, watch `docker stats --no-stream` and use the swapfile below as a safety net.
+
+Related documents: [RELEASES.md](RELEASES.md) (what is deployed, version compatibility, rollback limits) and [RECOVERY.md](RECOVERY.md) (backups, restore, losing the instance).
+
+## How a request flows
+
+- Browsers talk only to the gateway. `/` goes to Next.js; `/storage/...` (product images) is served by Nginx from the shared storage volume; `/api/stripe/webhook` goes straight to Laravel (it needs the raw body).
+- Next.js calls Laravel server-side through `http://gateway:8080`. The browser never calls Laravel, so Laravel's CORS and CSRF settings do not apply to the storefront. Authentication is a Sanctum bearer token that Next.js keeps in an `HttpOnly` cookie on its own origin.
+- The gateway overwrites `X-Forwarded-For`/`-Proto`/`-Host` with what it actually saw. Next.js forwards the visitor's address to Laravel so rate limits apply per visitor, and Laravel only trusts forwarded headers from private network ranges (`TRUSTED_PROXIES`).
+- The login cookie is marked `Secure` automatically when the request arrived over HTTPS and is left off over plain HTTP (otherwise browsers silently drop it and nobody can log in). Override with `AUTH_COOKIE_SECURE=true|false` only if you terminate TLS somewhere unusual.
+- Product image URLs are stored and emitted as `/storage/...` (`PUBLIC_DISK_URL`), so they keep working when the public IP changes.
+
+## Local smoke test (no AWS)
+
+Both repositories must be sibling folders. From this directory:
 
 ```sh
-cd cea-hardware-eshop-backend/deploy
-cp .env.example .env
-docker compose run --rm api php artisan key:generate --show
-# Put the generated value into APP_KEY in .env, then:
-docker compose up --build
+scripts/init-env.sh                     # creates .env with fresh secrets, mode 600
+HTTP_PORT=8088 scripts/dc -f docker-compose.yml -f docker-compose.build.yml up --build -d
+scripts/dc ps                           # wait until everything is healthy
+scripts/artisan eshop:seed-catalog      # sample catalogue (downloads placeholder images)
+scripts/artisan eshop:create-staff you@example.org "Your Name"
+curl -i http://localhost:8088/healthz   # the storefront process
+curl -i http://localhost:8088/health    # page proving Next.js can reach Laravel
+scripts/dc exec gateway wget -qO- http://127.0.0.1:8080/api/health   # Laravel itself (internal-only listener)
 ```
 
-Open `http://localhost` and `http://localhost/health`. The latter confirms that Next.js can reach Laravel. With the default `SEED_DEMO_DATA=true`, the first migration on a fresh named volume automatically adds the portfolio catalog and demo accounts, then writes a completion marker in persistent Laravel storage. Set distinct `DEMO_USER_PASSWORD` and `DEMO_STAFF_PASSWORD` values before this first startup; they are required because the production image excludes development-only Faker. Later `docker compose up` runs only migrations. Set `SEED_DEMO_DATA=false` before the first startup if you need a blank database. Do not manually run `db:seed` against an existing database.
-
-MySQL data and Laravel public storage use named volumes. `docker compose down` preserves them; `docker compose down --volumes` deletes them.
+Open `http://localhost:8088`. `scripts/dc down` keeps your data; `scripts/dc down --volumes` deletes the database and uploads. The build override builds on your machine; do not use it on the 2 GiB server.
 
 ## AWS gate: verify before creating anything
 
-The zero-out-of-pocket path is available only if the AWS console confirms that the account is eligible for the **Free account plan**. New accounts receive $100 in credits and can earn up to $100 more; the Free account plan closes after six months or when credits are exhausted, and does not bill you unless you upgrade. Existing accounts and paid-plan accounts need a separate cost decision first. Confirm the actual plan, credit balance, expiration date, and available EC2 options in the console before provisioning. AWS documents the [Free account plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) and [usage tracking](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/tracking-free-tier-usage.html).
+The zero-out-of-pocket path is available only if the AWS console confirms that the account is eligible for the **Free account plan**. New accounts receive $100 in credits and can earn up to $100 more; the Free account plan closes after six months or when credits are exhausted, and does not bill you unless you upgrade. Existing accounts and paid-plan accounts need a separate cost decision first. Confirm the actual plan, credit balance, expiration date, and which EC2 instance types the console allows before provisioning. AWS documents the [Free account plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) and [usage tracking](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/tracking-free-tier-usage.html).
 
-For the first-week portfolio deployment, use exactly one x86 EC2 instance, one 30 GB gp3 root volume, and one public IPv4 address. Do **not** create an RDS database, NAT gateway, load balancer, Elastic IP, Route 53 hosted zone, or paid support plan. As a reference for `us-east-1`, a t3.micro is $0.0104/hour, 30 GB gp3 is about $2.40/month, and a public IPv4 address is normally $0.005/hour; prices, taxes, availability, and Free Tier coverage vary by account and region. AWS lists the current [EC2 T3 prices](https://aws.amazon.com/ec2/instance-types/t3/), [EBS prices](https://aws.amazon.com/ebs/pricing/), and [public IPv4 terms](https://aws.amazon.com/vpc/pricing/). This is a small portfolio environment, not production e-commerce infrastructure.
+Use exactly one x86 EC2 instance (`t3.small`, Amazon Linux 2023), one encrypted 30 GB gp3 root volume, and one public IPv4 address. Do **not** create an RDS database, NAT gateway, load balancer, Elastic IP, Route 53 hosted zone, or paid support plan. A `t3.small` costs more per hour than a `t3.micro`, and a public IPv4 address is billed hourly; read the current figures for your region in the console and AWS's [EC2 T3](https://aws.amazon.com/ec2/instance-types/t3/), [EBS](https://aws.amazon.com/ebs/pricing/) and [public IPv4](https://aws.amazon.com/vpc/pricing/) pages. **Stop the instance when you are not using it**; a stopped instance does not accrue compute charges, but its volume and any snapshots still count. This is a small portfolio environment, not production e-commerce infrastructure.
 
-## EC2 bootstrap
+## EC2 bootstrap (one time)
 
-1. Create the Free account plan only after the gate above is satisfied. Use an Amazon Linux 2023 x86 instance such as `t3.micro`, 30 GB gp3 storage, and the smallest region that the console confirms fits the plan. Restrict SSH (22) to your current IP; expose only HTTP (80) initially.
-2. Install Docker and the Compose plugin on the instance. Clone both repositories into `/opt/cea-hardware-eshop` so their folder names remain `cea-hardware-eshop-next` and `cea-hardware-eshop-backend`.
-3. Create `cea-hardware-eshop-backend/deploy/.env` from this directory's example, with strong distinct database passwords, a generated `APP_KEY`, real Stripe values only if payment is being tested, and `APP_URL`/`FRONTEND_URL` set to the public IP. Leave `SEED_DEMO_DATA=true` for this one-time portfolio setup and set unique `DEMO_USER_PASSWORD` and `DEMO_STAFF_PASSWORD` values; set `SEED_DEMO_DATA=false` first if the database must begin empty.
-4. Run `docker compose up -d --build` from this directory, then check `docker compose ps`, `docker compose logs --tail=100`, and the `/health` page.
-5. Do not put the database on the public network. Back up the named MySQL volume before experiments that can alter data.
+1. Launch the instance. Security group: SSH (22) from your current IP only, HTTP (80) from anywhere. **No rule for 3306 or 8080.** In the volume settings, make sure *Delete on termination* is set the way you want it (see [RECOVERY.md](RECOVERY.md); the safer choice is off) and consider enabling termination protection.
+2. Install Docker, the Compose plugin and git (Amazon Linux 2023):
+   ```sh
+   sudo dnf install -y docker git
+   sudo systemctl enable --now docker
+   sudo usermod -aG docker ec2-user      # log out and back in afterwards
+   # Compose plugin: take the current x86_64 release from https://github.com/docker/compose/releases
+   sudo mkdir -p /usr/local/lib/docker/cli-plugins
+   sudo curl -SL https://github.com/docker/compose/releases/download/<version>/docker-compose-linux-x86_64 \
+        -o /usr/local/lib/docker/cli-plugins/docker-compose
+   sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+   docker compose version
+   ```
+3. Add a 2 GiB swapfile (the host has 2 GiB of RAM and no swap by default):
+   ```sh
+   sudo dd if=/dev/zero of=/swapfile bs=128M count=16 status=progress
+   sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+4. Clone **this repository only** (it is public, and the images come from the registry, so the host does not need the frontend source):
+   ```sh
+   sudo install -d -o ec2-user -g ec2-user /opt/cea-hardware-eshop
+   git clone https://github.com/chrisearlamar/cea-hardware-eshop-backend.git /opt/cea-hardware-eshop/cea-hardware-eshop-backend
+   ```
+   The deployment workflow and the scripts' calls to each other do not depend on Git having kept the executable bit. To run them directly as `scripts/...` (as the commands below do), run `chmod +x deploy/scripts/*` once.
+5. Let the host pull images from GitHub Container Registry. The frontend image contains your private source, so keep its package private and log in with a **read-only** token (a classic personal access token with only `read:packages`). Type it when prompted so it stays out of shell history:
+   ```sh
+   read -rs GHCR_TOKEN && echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-user> --password-stdin; unset GHCR_TOKEN
+   ```
+6. Create the environment file, then edit it:
+   ```sh
+   cd /opt/cea-hardware-eshop/cea-hardware-eshop-backend/deploy
+   scripts/init-env.sh        # generates APP_KEY, DB_PASSWORD, MYSQL_ROOT_PASSWORD; prints none of them
+   nano .env                  # mail and Stripe values only if you need them
+   ```
+   Keep a private copy of `.env` somewhere off the server; backups do not contain it. Never commit it.
+7. Run the first deployment (see "First install" below). Images are never built on this host.
 
-HTTPS needs a domain you already control. Add DNS and a TLS configuration before using a real Stripe webhook; then change `APP_URL` and `FRONTEND_URL` to the HTTPS domain and configure Stripe to call `https://your-domain/api/stripe/webhook`.
+## Publishing images (CI)
+
+Each repository's CI runs its checks and builds its image on every push and pull request. It **publishes** an image to `ghcr.io/<owner>/<repo>:sha-<full commit SHA>` only on a push to `main` and only when the repository variable `PUBLISH_IMAGES` is `true`. Nothing is published until you set it. The frontend build also needs the repository variable `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` if you test payments (a publishable key is public by design; never put a secret key in any build argument).
+
+After the first successful publish from both repositories, record the two tags in [`release.env`](release.env) and commit that change. Which versions run together is decided by that file; see [RELEASES.md](RELEASES.md).
+
+## First install
+
+On a new, empty database. These steps are explicit on purpose: **the stack never seeds data when it starts.**
+
+```sh
+cd /opt/cea-hardware-eshop/cea-hardware-eshop-backend/deploy
+scripts/deploy.sh                       # pulls images, migrates, starts, waits for healthy, smoke checks
+scripts/artisan eshop:seed-catalog      # catalogue (categories, products, images). Safe to repeat: does nothing if a catalogue exists
+scripts/artisan eshop:create-staff owner@example.org "Owner Name"   # prompts for a password (min. 12 chars); refuses to touch an existing account
+```
+
+- `eshop:seed-catalog` downloads placeholder product images from the internet at that moment. If that fails, products are still created without images and the command says so; fix connectivity and the images can be added later.
+- Customers register through the storefront. Demo accounts and sample orders are never part of a deployment: the compose file does not pass the demo variables to the containers, and `DatabaseSeeder` refuses to run if any user exists or if the environment is production without `ALLOW_DEMO_SEED`.
+- Every other start (`deploy.sh`, a reboot, `docker compose up`) only runs migrations. Never run `migrate:fresh`, `db:wipe`, `migrate:rollback` or `db:seed` against this database.
+
+## Every start of a stopped instance
+
+The public IPv4 address changes each time the instance is stopped and started. The application does not care (image URLs are relative and the site works on whatever host it is reached on). What does change:
+
+1. SSH and the GitHub `DEPLOY_HOST` secret: update the host to the new address, and regenerate `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -H <new-ip>` captured from the new address, checked against the key you trust).
+2. Containers restart by themselves (`restart: unless-stopped`) once Docker starts; check with `scripts/dc ps`.
+3. Optional settings that embed the address: `SITE_URL` (canonical URLs, sitemap) and `FRONTEND_URL` (links in password-reset emails). Leave `SITE_URL` unset while the address is temporary; the storefront then derives it from the request. If you send real emails, update `FRONTEND_URL` in `.env` and recreate the API containers: `scripts/dc up -d api queue scheduler`.
+
+## HTTPS (optional, needs a domain you control)
+
+The default deployment is HTTP on the public IP. Do not enter real customer passwords or payment details over it. For anything beyond a demo:
+
+1. Point a DNS name at the instance and obtain a certificate (for example with certbot's webroot mode, using the `/.well-known/acme-challenge/` location the TLS config already serves).
+2. Set `TLS_CERT_DIR` (a folder containing `fullchain.pem` and `privkey.pem`) and start the gateway with the override:
+   `scripts/dc -f docker-compose.yml -f docker-compose.tls.yml up -d gateway` and open port 443 in the security group.
+3. Set `SITE_URL=https://your-domain` and `FRONTEND_URL`/`APP_URL` accordingly, recreate the containers, and point Stripe at `https://your-domain/api/stripe/webhook`.
+4. After certificate renewal: `scripts/dc exec gateway nginx -s reload`.
+
+The TLS configuration redirects HTTP to HTTPS, adds HSTS, and the login cookie becomes `Secure` automatically. It has not been exercised against a real certificate or on AWS.
 
 ## GitHub Actions deployment
 
-Each repository verifies its own build. On a push to `main`, deployment is deliberately inactive until you set the repository variable `DEPLOY_ENABLED` to `true`. Before enabling it in both repositories, add these GitHub Actions secrets:
+Deployment is a manual workflow in this repository (`Deploy to EC2`, [deploy.yml](../.github/workflows/deploy.yml)). It is inactive until you deliberately:
 
-- `DEPLOY_HOST`: the EC2 public host or IP
-- `DEPLOY_USER`: the EC2 login user
-- `DEPLOY_SSH_KEY`: a dedicated private deployment key
-- `DEPLOY_KNOWN_HOSTS`: the exact `ssh-keyscan -H` result captured from the trusted host during setup
+- add the secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (a dedicated key used for nothing else) and `DEPLOY_KNOWN_HOSTS`;
+- add the variables `DEPLOY_ROOT` (`/opt/cea-hardware-eshop`) and `DEPLOY_ENABLED=true`;
+- create the `production` environment (add required reviewers if you want an approval step).
 
-Also add the repository variable `DEPLOY_ROOT` with `/opt/cea-hardware-eshop`. The EC2 host needs read-only GitHub access to the private frontend (a dedicated deploy key is the minimal option). The deployment workflows only pull the changed repository and rebuild its relevant service; secrets stay in `deploy/.env` on the host, never in GitHub source control.
+It checks out the chosen commit on the host and runs `deploy/scripts/deploy.sh`, which takes a host-level lock, so two deployments (from GitHub or by hand, for either repository) can never overlap. The frontend repository has no deployment job; its CI only publishes an image.
 
-## One-week checkpoint plan
+## Everyday operations
 
-1. Run the local stack and fix only container-specific problems.
-2. Complete the AWS eligibility gate and create the single EC2 host.
-3. Bootstrap the host and validate the public HTTP deployment.
-4. Verify the application flow, queue, database persistence, and image storage.
-5. Configure and test CI.
-6. Add a domain/TLS only if you already own a domain; otherwise keep payment testing local.
-7. Capture the architecture, deployment commands, and screenshots for the portfolio README.
+All commands run in `deploy/` on the host.
+
+| Task | Command |
+|---|---|
+| Status / health (containers, endpoints, disk, backup age) | `scripts/status.sh` (exit 1 on any problem); raw view: `scripts/dc ps` |
+| Logs (rotated at 10 MB x 3 per service) | `scripts/dc logs --tail=100 -f api` |
+| Laravel command | `scripts/artisan about` |
+| Backup now | `scripts/backup.sh` (see [RECOVERY.md](RECOVERY.md)) |
+| Copy newest backup to S3 (optional, needs setup) | `scripts/offsite-backup.sh` |
+| Memory / CPU | `docker stats --no-stream` |
+| Failed queued jobs | `scripts/artisan queue:failed` |
+| Which release is running | `cat .deployed-release` |
+
+Health endpoints: `/healthz` (the storefront process only) and the `/health` page (proves Next.js can reach Laravel) are public. Laravel's own `/api/health` is deliberately reachable only on the internal listener: `scripts/dc exec gateway wget -qO- http://127.0.0.1:8080/api/health`.
+
+## Email
+
+By default `MAIL_MAILER=log`: password-reset and order emails are written to the Laravel log and **nothing is sent**. To send real mail with Amazon SES (SMTP interface, no code change):
+
+1. In the SES console, verify the sender domain or address, and request production access (new accounts start in the sandbox, where you can only send to verified addresses).
+2. Create SMTP credentials there. They are an SMTP username and password, not your AWS access keys.
+3. Set `MAIL_MAILER=smtp`, `MAIL_HOST=email-smtp.<region>.amazonaws.com`, `MAIL_PORT=587`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS` in `deploy/.env`, then `scripts/dc up -d api queue scheduler` (the queue worker sends mail, so it must be recreated too).
+4. Request a password reset for a test account and check `scripts/dc logs --tail=50 queue` for errors.
+
+Outbound SMTP on port 25 is throttled on EC2; use 587 or 465. Any other SMTP provider works the same way. This has not been tried against SES.
+
+## Settings you may want to change
+
+| Setting (`.env`) | Default | Notes |
+|---|---|---|
+| `API_RATE_LIMIT_PER_MINUTE` | 240 | General API limit per visitor. One page view makes about 6 API calls; the application's own default (60) allows only ~10 page views a minute per visitor. Login, registration and password-reset keep their own limit (10/min per email and address). |
+| `TRUSTED_PROXIES` | private ranges | Comma-separated addresses/CIDRs whose forwarded headers Laravel believes. Leave as is unless you add a proxy outside Docker. |
+| `AUTH_COOKIE_SECURE` | automatic | See above. |
+| `SITE_URL` | unset | Public base URL for canonical links and the sitemap. |
+| `BACKUP_DIR`, `BACKUP_KEEP` | `../../backups`, 14 | Where local backups go and how many sets are kept. |
+| `BACKUP_S3_URI` | unset | Bucket and prefix for `scripts/offsite-backup.sh`. See RECOVERY.md. |
+| `MAIL_*` | `log` | See "Email" below. |
+
+Before the first real launch, work through [GO-LIVE.md](GO-LIVE.md).
+
+## Known limitations
+
+- The storefront's font stylesheet is downloaded from Google Fonts while the frontend image is built (in CI), not on the server. A CI run without internet access to Google Fonts fails at `npm run build`.
+- When Laravel answers 429 or 5xx while a page is rendering, the visitor sees Next.js's error page (the underlying error is in `scripts/dc logs frontend`). That behaviour predates this deployment work and was left as is.
+- Laravel keeps the database queue and cache in MySQL; there is no Redis. That is deliberate for a 2 GiB host.
+
+## Verification status
+
+Be precise about what has and has not been checked (updated with this change set):
+
+- **Run locally, natively** (MySQL 8.0 with this compose file's MySQL flags, PHP-FPM, the production Next.js build, and the repository's own Nginx configs): registration, login, wrong-password handling, sessions, role separation, persistence across restarts of every process, HTTP and (self-signed) HTTPS cookies and redirects, image URLs under a changed address, the backup and restore scripts through a stand-in for `docker`, first-install commands, migrations run twice, backend test suite.
+- **Not run:** Docker image builds, `docker compose up` of this exact file, container health checks and the entrypoint's privilege drop under Docker, MySQL 8.4 specifically, the GitHub workflows, GHCR publishing, anything on AWS. Do a local run with the build override (above) before trusting the first server deployment.
