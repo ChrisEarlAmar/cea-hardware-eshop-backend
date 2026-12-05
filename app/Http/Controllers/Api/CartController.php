@@ -87,7 +87,7 @@ class CartController extends Controller
 
     private function cartPayload(Cart $cart, User $user): array
     {
-        $cart->load('items.variant');
+        $cart->load('items.variant.product');
         $account = $user->account;
 
         $lines = [];
@@ -100,6 +100,8 @@ class CartController extends Controller
                 'item_id' => $item->id,
                 'variant_id' => $item->variant->id,
                 'sku' => $item->variant->sku,
+                'product_name' => $item->variant->product->name,
+                'product_slug' => $item->variant->product->slug,
                 'stock' => $item->variant->stock,
                 ...$priced,
             ];

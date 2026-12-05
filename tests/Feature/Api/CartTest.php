@@ -35,6 +35,8 @@ class CartTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonPath('data.items.0.sku', $variant->sku)
+            ->assertJsonPath('data.items.0.product_name', $variant->product->name)
+            ->assertJsonPath('data.items.0.product_slug', $variant->product->slug)
             ->assertJsonPath('data.items.0.quantity', 3)
             ->assertJsonPath('data.items.0.unit_price', '10.00')
             ->assertJsonPath('data.items.0.line_total', '30.00')

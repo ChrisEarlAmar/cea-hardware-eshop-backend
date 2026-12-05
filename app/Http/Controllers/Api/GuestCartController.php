@@ -102,7 +102,7 @@ class GuestCartController extends Controller
 
     private function cartPayload(Cart $cart): array
     {
-        $cart->load('items.variant');
+        $cart->load('items.variant.product');
 
         $lines = [];
         $totalCents = 0;
@@ -117,6 +117,8 @@ class GuestCartController extends Controller
                 'item_id' => $item->id,
                 'variant_id' => $item->variant->id,
                 'sku' => $item->variant->sku,
+                'product_name' => $item->variant->product->name,
+                'product_slug' => $item->variant->product->slug,
                 'stock' => $item->variant->stock,
                 ...$priced,
             ];

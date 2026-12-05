@@ -41,6 +41,16 @@ class GuestCheckoutTest extends TestCase
         $this->assertSame('20.00', $response->json('data.total'));
     }
 
+    public function test_guest_cart_lines_carry_the_product_name_and_slug(): void
+    {
+        $variant = $this->variantWithTiers([[1, '10.00']]);
+
+        $this->postJson('/api/guest/cart/items', ['variant_id' => $variant->id, 'quantity' => 1])
+            ->assertStatus(200)
+            ->assertJsonPath('data.items.0.product_name', $variant->product->name)
+            ->assertJsonPath('data.items.0.product_slug', $variant->product->slug);
+    }
+
     public function test_a_returning_guest_token_reuses_the_same_cart(): void
     {
         $variant = $this->variantWithTiers([[1, '10.00']]);
