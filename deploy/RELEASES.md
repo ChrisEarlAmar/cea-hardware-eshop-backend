@@ -42,4 +42,4 @@ Add a line for each production release (newest first).
 
 | Date | API tag | Storefront tag | Notes (migrations? breaking change?) |
 |---|---|---|---|
-| | | | |
+| 2026-12-19 | sha-cc6920695e1ef90307a7c8ec9a46a80dd533341e | sha-ae5575114c9727d71a5a69f5ff2de2ce6b6df90d | First EC2 demo; images loaded over SSH; initial migrations and catalog seeded; HTTP/form smoke checks and first backup passed. No live payments or delivered mail. |

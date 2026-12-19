@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy the release named in release.env on this host.
 #
-#   scripts/deploy.sh [--skip-backup] [--no-rollback]
+#   scripts/deploy.sh [--local-images] [--skip-backup] [--no-rollback]
 #
 # - takes the shared deploy lock (no overlapping deployments, whichever
 #   workflow or person started them)
@@ -20,9 +20,10 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-skip_backup=0; rollback=1
+skip_backup=0; rollback=1; local_images=0
 while [ $# -gt 0 ]; do
     case "$1" in
+        --local-images) local_images=1; shift ;;
         --skip-backup) skip_backup=1; shift ;;
         --no-rollback) rollback=0; shift ;;
         *) die "unknown argument: $1" ;;
@@ -54,7 +55,11 @@ free_mb="$(df -Pm "$DEPLOY_DIR" | awk 'NR==2 {print $4}')"
 dc config --quiet || die "the compose configuration is invalid"
 log "deploying api ${api_tag} + frontend ${web_tag} (previous: ${prev_api:-none} + ${prev_web:-none})"
 
-dc pull api frontend
+if [ "$local_images" -eq 1 ]; then
+    log "using application images already loaded on this host"
+else
+    dc pull api frontend
+fi
 
 if [ "$skip_backup" -eq 0 ]; then
     if db_running; then

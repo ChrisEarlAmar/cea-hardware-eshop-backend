@@ -93,6 +93,14 @@ Each repository's CI runs its checks and builds its image on every push and pull
 
 After the first successful publish from both repositories, record the two tags in [`release.env`](release.env) and commit that change. Which versions run together is decided by that file; see [RELEASES.md](RELEASES.md).
 
+For a first demo before registry credentials are configured, transfer the tested
+images with `docker save`, copy the archive over SSH, and import it on EC2 with
+`docker load`. Keep their original `sha-<commit>` tags and set the matching pair
+in `release.env`. Run `bash scripts/deploy.sh --local-images` to use those loaded
+application images with the usual migration, backup and health checks. MySQL
+and Nginx still come from their public image repositories. A normal deployment
+without this flag continues to pull the application images from the registry.
+
 ## First install
 
 On a new, empty database. These steps are explicit on purpose: **the stack never seeds data when it starts.**
@@ -137,6 +145,15 @@ Deployment is a manual workflow in this repository (`Deploy to EC2`, [deploy.yml
 - create the `production` environment (add required reviewers if you want an approval step).
 
 It checks out the chosen commit on the host and runs `deploy/scripts/deploy.sh`, which takes a host-level lock, so two deployments (from GitHub or by hand, for either repository) can never overlap. The frontend repository has no deployment job; its CI only publishes an image.
+
+The SSH workflow also needs a network route to the instance. An EC2 rule that
+allows port 22 only from your own IP will block GitHub-hosted runners, whose
+addresses change. Keep that restriction for the first deployment: let GitHub
+build and publish the images, then run `bash deploy/scripts/deploy.sh` over SSH
+from your own computer. Leave `DEPLOY_ENABLED` unset until runner access is
+configured and tested. Do not open SSH to the entire internet to make the job
+connect. A later deployment workflow can use AWS Systems Manager with GitHub
+OIDC after its IAM permissions and account availability have been reviewed.
 
 ## Everyday operations
 
@@ -188,7 +205,8 @@ Before the first real launch, work through [GO-LIVE.md](GO-LIVE.md).
 
 ## Verification status
 
-Be precise about what has and has not been checked (updated with this change set):
+Checked on 2026-12-19:
 
-- **Run locally, natively** (MySQL 8.0 with this compose file's MySQL flags, PHP-FPM, the production Next.js build, and the repository's own Nginx configs): registration, login, wrong-password handling, sessions, role separation, persistence across restarts of every process, HTTP and (self-signed) HTTPS cookies and redirects, image URLs under a changed address, the backup and restore scripts through a stand-in for `docker`, first-install commands, migrations run twice, backend test suite.
-- **Not run:** Docker image builds, `docker compose up` of this exact file, container health checks and the entrypoint's privilege drop under Docker, MySQL 8.4 specifically, the GitHub workflows, GHCR publishing, anything on AWS. Do a local run with the build override (above) before trusting the first server deployment.
+- **Tested locally:** both production image builds; the complete Compose stack with MySQL 8.4; migrations and container health checks; 98 seeded products; registration, login and HttpOnly cookies over HTTP; guest-cart additions with product names and links; the previously failing anchor/sealant pages. Restarting all six running services preserved the products and customer record. A clean backend test snapshot passed 400 tests with 1,177 assertions after the CI environment preparation step.
+- **Verified on AWS:** the existing Sydney `t3.small` resumed on the Free plan; Docker, Compose and 2 GiB swap installed; the pinned images loaded over SSH; the deployment script's `--local-images` path completed migrations and health checks. Public HTTP pages and health endpoints responded; ports 3306, 8080, 3000 and 9000 were unreachable from the deployment computer. Database and uploads use persistent volumes. Subsequent catalog and backup checks are recorded in [GO-LIVE.md](GO-LIVE.md).
+- **Still pending:** GHCR publishing, an enabled GitHub deployment connection, a restore into a separate real Docker stack, a complete EC2 stop/start test after installation, and browser interaction checks of the AWS site. The automated browser preview was blocked, so HTTP/form tests do not establish full client-side UI coverage. Real TLS, delivered email and payments remain outside this first demo.

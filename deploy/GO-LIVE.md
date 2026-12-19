@@ -2,7 +2,33 @@
 
 Tick items in order. Everything above the line "Only now create AWS resources" costs nothing and uses no AWS credits. Detailed commands live in [README.md](README.md); backups in [RECOVERY.md](RECOVERY.md); versions in [RELEASES.md](RELEASES.md).
 
-Status words used here: **implemented** (code or docs exist), **tested locally** (run on a development machine), **verified on AWS** (run on the real instance; nothing in this repository has reached that state yet). Record your own results in the "Verified on AWS" column at the bottom.
+Status words used here: **implemented** (code or docs exist), **tested locally** (run on a development machine), **verified on AWS** (run on the real instance). Results from the first demo deployment are recorded below.
+
+## Demo deployment: 2026-12-19
+
+The existing Sydney instance `i-0f6ca8c3f30df43e7` serves the demo at
+`http://54.206.126.193`. This address changes after an EC2 stop/start.
+The application images came from the tested local builds and were loaded over
+SSH; `scripts/deploy.sh --local-images` installed the pinned release. GHCR
+publishing and the GitHub deployment connection remain disabled.
+
+Verified: all six running containers healthy; migrations completed; 14
+categories, 98 products and 294 gallery images seeded; public registration,
+login and guest-cart additions passed HTTP/form checks; the concrete-anchor,
+chemical-anchor and polyurethane-sealant pages returned 200. The product image
+endpoint returned `image/png`. The local stack also preserved its catalog and
+test customer after restarting every running service.
+
+`scripts/backup.sh --label first-demo` completed, and `scripts/status.sh`
+reported "All checks passed." The database, uploads and checksum files were
+copied off the instance; their checksums, SQL completion marker and image
+archive were checked locally. The server environment file has a separate
+private local backup. A full restore into another stack is still pending.
+
+Mail remains log-only and payment credentials are empty. Staff-account setup
+awaits the owner's chosen email. The automated browser preview was blocked,
+so client-side browser interaction coverage is incomplete. No GitHub settings
+were changed by this first deployment. CI/CD setup follows separately.
 
 ## 1. On your own computer (free)
 
@@ -46,10 +72,10 @@ Status words used here: **implemented** (code or docs exist), **tested locally**
 
 | Check | Date | Result |
 |---|---|---|
-| Free plan and credits confirmed | | |
-| First install on a fresh instance | | |
-| 3306 and 8080 unreachable from the internet | | |
-| Backup copied off the instance and restored elsewhere | | |
+| Free plan and credits confirmed | 2026-12-19 | Free plan; $98.76 credits and 166 days remaining before startup |
+| First install on a fresh instance | 2026-12-19 | Existing clean host bootstrapped; migrations, catalog and service health passed; staff account pending |
+| 3306 and 8080 unreachable from the internet | 2026-12-19 | Confirmed from deployment computer; 3000 and 9000 also unreachable |
+| Backup copied off the instance and restored elsewhere | 2026-12-19 | Copy, checksums and archive checks passed; full restore pending |
 | Stop and start cycle, site healthy afterwards | | |
 | HTTPS with a real certificate (if used) | | |
 | Real email delivered (if used) | | |
