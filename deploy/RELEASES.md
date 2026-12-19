@@ -19,7 +19,7 @@ CI in each repository builds an image tagged with its own commit SHA (and publis
 
 1. Merge the change in its own repository. Wait for CI to pass and publish the image; note the commit SHA (the tag is `sha-` plus the full 40 characters).
 2. In this repository, edit `release.env` with the new tag(s), commit, and merge. A change that needs both sides gets both tags in the same commit.
-3. Run the `Deploy to EC2` workflow (or `scripts/deploy.sh` on the host) at that commit.
+3. Release that backend commit using the guarded SSH command in [README.md](README.md#shipping-an-update). GitHub's `Deploy to EC2` workflow remains disabled: the current AWS account blocks the OIDC provider behind advanced features. If that account restriction is resolved under a separately approved cost decision, the prepared workflow can perform the same release through Systems Manager.
 
 ## Order and compatibility rules
 

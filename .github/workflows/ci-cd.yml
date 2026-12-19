@@ -5,6 +5,7 @@ name: Backend CI
 # environment is configured on purpose.
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -49,6 +50,8 @@ jobs:
           cp .env.example .env
           php artisan key:generate --no-interaction
       - run: php artisan test
+      - name: Test the deployment controller
+        run: python3 -m unittest discover -s deploy/tests -p 'test_*.py'
       - run: npm ci
       - run: npm run build
       # The unit tests run on SQLite. This applies every migration to the same
@@ -80,7 +83,7 @@ jobs:
       packages: write
     env:
       # Pushing is opt-in: set the repository variable PUBLISH_IMAGES=true.
-      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true' }}
+      PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -100,6 +103,7 @@ jobs:
           context: .
           push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

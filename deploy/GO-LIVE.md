@@ -65,7 +65,7 @@ were changed by this first deployment. CI/CD setup follows separately.
 ## Every time you stop and start the instance
 
 - [ ] `scripts/backup.sh` and copy it off the instance before stopping.
-- [ ] After starting: update the SSH host, the GitHub `DEPLOY_HOST` secret and `DEPLOY_KNOWN_HOSTS` (the IP changes), then `scripts/status.sh`.
+- [ ] After starting: update the manual SSH address and verify the host key, then run `scripts/status.sh`. The GitHub deployment uses the stable instance ID through Systems Manager.
 - [ ] Stopping the instance stops compute charges only. The volume, snapshots and (while allocated) the public IPv4 address are still charged. Check the Billing page after the first week.
 
 ## Verified on AWS (fill in)
@@ -73,6 +73,7 @@ were changed by this first deployment. CI/CD setup follows separately.
 | Check | Date | Result |
 |---|---|---|
 | Free plan and credits confirmed | 2026-12-19 | Free plan; $98.76 credits and 166 days remaining before startup |
+| GitHub deployment access | 2026-12-19 | EC2 SSM role attached; agent acquired role credentials. OIDC provider blocked by advanced-feature restriction; no upgrade and no GitHub deployment role created. Deployment remains disabled. |
 | First install on a fresh instance | 2026-12-19 | Existing clean host bootstrapped; migrations, catalog and service health passed; staff account pending |
 | 3306 and 8080 unreachable from the internet | 2026-12-19 | Confirmed from deployment computer; 3000 and 9000 also unreachable |
 | Backup copied off the instance and restored elsewhere | 2026-12-19 | Copy, checksums and archive checks passed; full restore pending |

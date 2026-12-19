@@ -26,3 +26,4 @@ Thumbs.db
 # Deployment runtime state on the host (never committed)
 /deploy/.deploy.lock
 /deploy/.deployed-release
+/deploy/**/__pycache__/

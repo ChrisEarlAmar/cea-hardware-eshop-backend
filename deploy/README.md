@@ -120,7 +120,7 @@ scripts/artisan eshop:create-staff owner@example.org "Owner Name"   # prompts fo
 
 The public IPv4 address changes each time the instance is stopped and started. The application does not care (image URLs are relative and the site works on whatever host it is reached on). What does change:
 
-1. SSH and the GitHub `DEPLOY_HOST` secret: update the host to the new address, and regenerate `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -H <new-ip>` captured from the new address, checked against the key you trust).
+1. For manual SSH, use the new address and verify it against the host key you trust. GitHub deployment targets the instance ID through Systems Manager, so it needs no public-IP or SSH-secret update.
 2. Containers restart by themselves (`restart: unless-stopped`) once Docker starts; check with `scripts/dc ps`.
 3. Optional settings that embed the address: `SITE_URL` (canonical URLs, sitemap) and `FRONTEND_URL` (links in password-reset emails). Leave `SITE_URL` unset while the address is temporary; the storefront then derives it from the request. If you send real emails, update `FRONTEND_URL` in `.env` and recreate the API containers: `scripts/dc up -d api queue scheduler`.
 
@@ -138,22 +138,110 @@ The TLS configuration redirects HTTP to HTTPS, adds HSTS, and the login cookie b
 
 ## GitHub Actions deployment
 
-Deployment is a manual workflow in this repository (`Deploy to EC2`, [deploy.yml](../.github/workflows/deploy.yml)). It is inactive until you deliberately:
+**Current account restriction (2026-12-19):** the IAM Identity Providers page
+shows "Feature unavailable" and requires advanced features. The GitHub OIDC
+provider and GitHub deployment role have **not** been created. AWS documents
+that [activating advanced features](https://docs.aws.amazon.com/accounts/latest/reference/activate-advanced-features.html)
+requires an account upgrade and removes project spend limits. Do not activate
+it for this demo. Keep `DEPLOY_ENABLED=false`; the workflow below is prepared,
+but cannot deploy from GitHub on the current account configuration.
 
-- add the secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (a dedicated key used for nothing else) and `DEPLOY_KNOWN_HOSTS`;
-- add the variables `DEPLOY_ROOT` (`/opt/cea-hardware-eshop`) and `DEPLOY_ENABLED=true`;
-- create the `production` environment (add required reviewers if you want an approval step).
+The EC2 role/instance profile `cea-eshop-ec2-ssm` was created with only
+`AmazonSSMManagedInstanceCore` and attached to the existing instance. After
+restarting the agent, its log confirmed instance-profile credentials were
+available. That does not establish a working GitHub-to-AWS connection.
 
-It checks out the chosen commit on the host and runs `deploy/scripts/deploy.sh`, which takes a host-level lock, so two deployments (from GitHub or by hand, for either repository) can never overlap. The frontend repository has no deployment job; its CI only publishes an image.
+Deployment is a manual workflow in this repository (`Deploy to EC2`,
+[deploy.yml](../.github/workflows/deploy.yml)). It uses GitHub OIDC for temporary
+AWS credentials and Systems Manager Run Command for the existing instance.
+GitHub stores no AWS access key or SSH private key. The frontend workflow
+only builds and publishes its image.
 
-The SSH workflow also needs a network route to the instance. An EC2 rule that
-allows port 22 only from your own IP will block GitHub-hosted runners, whose
-addresses change. Keep that restriction for the first deployment: let GitHub
-build and publish the images, then run `bash deploy/scripts/deploy.sh` over SSH
-from your own computer. Leave `DEPLOY_ENABLED` unset until runner access is
-configured and tested. Do not open SSH to the entire internet to make the job
-connect. A later deployment workflow can use AWS Systems Manager with GitHub
-OIDC after its IAM permissions and account availability have been reviewed.
+The `production` GitHub environment allows only `main` and requires approval
+from the repository owner. `DEPLOY_ENABLED=false` keeps deployment inactive
+until the setup below is finished. The controller refuses an offline or
+unmanaged instance; it does not start EC2 or create resources. On the host it
+holds the deployment/backup lock across checkout and deployment, rejects a
+dirty checkout, and checks that the selected commit belongs to `origin/main`.
+It reports the actual SSM command result, including migration/health failures.
+
+### One-time activation
+
+1. Check GitHub billing and confirm that Actions usage beyond the included
+   allowance is blocked. The private frontend consumes the account's included
+   compute allowance. Then set `PUBLISH_IMAGES=true` in both repositories.
+   CI supports a manual run from `main` as well as pushes and pull requests;
+   publishing happens only for `main` pushes or manual runs with that flag.
+   Keep the frontend GHCR package private.
+2. Confirm that the AWS Free plan permits Systems Manager. Run Command has no
+   additional charge for EC2 nodes, but the running EC2 host still consumes
+   credits. Do not upgrade the account, enable paid management features or
+   create network endpoints just to enable deployment.
+3. Create the GitHub OIDC provider in IAM with URL
+   `https://token.actions.githubusercontent.com` and audience
+   `sts.amazonaws.com`, reusing it if it already exists.
+4. Create role/instance profile `cea-eshop-ec2-ssm` using
+   [ec2-trust.json](aws/ec2-trust.json). Attach only the AWS-managed
+   `AmazonSSMManagedInstanceCore` policy and attach the profile to
+   `i-0f6ca8c3f30df43e7`. The SSM agent is already installed and enabled.
+5. Create role `cea-eshop-github-deploy` using
+   [github-trust.json](aws/github-trust.json) and inline permissions from
+   [github-permissions.json](aws/github-permissions.json). The trust uses this
+   repository's verified immutable owner/repository IDs and the `production`
+   environment. It permits shell commands only on the existing Sydney
+   instance, plus regional node/command-status reads. It grants no ability to
+   start, stop or terminate EC2, change network rules or create resources.
+6. On EC2, log in to GHCR as `ec2-user` with a dedicated classic token with
+   only `read:packages` and a short expiry. Use `docker login --password-stdin`
+   without placing the token on a command line. Keep Docker's credential file
+   private (`chmod 600 ~/.docker/config.json`), and never put this token into
+   source control, application `.env`, workflow inputs or SSM commands. Each
+   CI workflow publishes with its own built-in `GITHUB_TOKEN`.
+7. Set backend variable `DEPLOY_ROLE_ARN` to
+   `arn:aws:iam::050670421137:role/cea-eshop-github-deploy`. Reconcile the
+   deployment files copied during the first manual install with the committed
+   versions; the host controller deliberately refuses local changes. Once
+   both release images exist in GHCR and the node is online in Systems
+   Manager, set `DEPLOY_ENABLED=true` and test a release.
+
+The checked-in IAM JSON files describe access to grant; adding them to Git
+does not create roles or grant AWS access. Creating the provider/roles and
+configuring the server's registry login remain separate activation steps.
+
+### Shipping an update
+
+Push application changes to their own repository and wait for its CI checks
+and image publishing to pass. In the backend repository, commit the selected
+API and frontend tags together in `deploy/release.env`. The image-producing
+commit and this release-manifest commit are normally different.
+
+**On the current account:** use your existing SSH connection for the release
+step. After registry login and the one-time host checkout reconciliation
+described above, run this from the backend repository in local PowerShell
+(replace all three placeholders; the SHA is the pushed backend commit that
+contains the selected release manifest):
+
+```powershell
+$releaseCommands = python deploy/scripts/deploy_ssm.py --print-commands '<full-backend-release-commit-sha>'
+if ($LASTEXITCODE -ne 0) { throw 'Invalid release; nothing was sent to EC2.' }
+$releaseCommands | ssh -i '<private-key-path>' -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=C:/Users/chris.amar/.ssh/cea-eshop-known-hosts ec2-user@<verified-current-public-ip> 'sudo bash -s'
+if ($LASTEXITCODE -ne 0) { throw 'Release failed; inspect the output before retrying.' }
+```
+
+This prints only the validated release script into SSH, without using AWS
+credentials. It uses the same clean-checkout, main-ancestry, deployment lock,
+backup, migration and health checks as the prepared SSM workflow. Confirm the
+host key through your trusted connection before using a changed address;
+never switch off host-key checks to make a release work.
+
+**If OIDC becomes available under an approved account/cost decision:** run `Deploy
+to EC2` from `main`, approve the `production` job, and wait for its result.
+The host pulls the selected images, backs up data, migrates and checks health.
+Releasing a frontend change does not require rebuilding it on EC2.
+
+If the workflow times out, check its SSM command ID before retrying: the remote
+command may still be running. A failed deployment's image rollback does not
+undo database migrations; follow [RELEASES.md](RELEASES.md).
 
 ## Everyday operations
 
@@ -200,6 +288,7 @@ Before the first real launch, work through [GO-LIVE.md](GO-LIVE.md).
 ## Known limitations
 
 - The storefront's font stylesheet is downloaded from Google Fonts while the frontend image is built (in CI), not on the server. A CI run without internet access to Google Fonts fails at `npm run build`.
+- The frontend workflow's existing lint step remains advisory (`continue-on-error: true`); its known React hook lint errors are outside these deployment changes. A green workflow does not establish that frontend lint is clean.
 - When Laravel answers 429 or 5xx while a page is rendering, the visitor sees Next.js's error page (the underlying error is in `scripts/dc logs frontend`). That behaviour predates this deployment work and was left as is.
 - Laravel keeps the database queue and cache in MySQL; there is no Redis. That is deliberate for a 2 GiB host.
 
@@ -207,6 +296,7 @@ Before the first real launch, work through [GO-LIVE.md](GO-LIVE.md).
 
 Checked on 2026-12-19:
 
-- **Tested locally:** both production image builds; the complete Compose stack with MySQL 8.4; migrations and container health checks; 98 seeded products; registration, login and HttpOnly cookies over HTTP; guest-cart additions with product names and links; the previously failing anchor/sealant pages. Restarting all six running services preserved the products and customer record. A clean backend test snapshot passed 400 tests with 1,177 assertions after the CI environment preparation step.
+- **Tested locally:** both production image builds; the complete Compose stack with MySQL 8.4; migrations and container health checks; 98 seeded products; registration, login and HttpOnly cookies over HTTP; guest-cart additions with product names and links; the previously failing anchor/sealant pages. Restarting all six running services preserved the products and customer record. A clean backend test snapshot passed 400 tests with 1,177 assertions after the CI environment preparation step. The deployment controller passed nine tests, generated remote shell passed `bash -n`, IAM JSON parsed, and both repositories' workflows passed actionlint 1.7.12 (ShellCheck/Pyflakes integrations disabled).
 - **Verified on AWS:** the existing Sydney `t3.small` resumed on the Free plan; Docker, Compose and 2 GiB swap installed; the pinned images loaded over SSH; the deployment script's `--local-images` path completed migrations and health checks. Public HTTP pages and health endpoints responded; ports 3306, 8080, 3000 and 9000 were unreachable from the deployment computer. Database and uploads use persistent volumes. Subsequent catalog and backup checks are recorded in [GO-LIVE.md](GO-LIVE.md).
-- **Still pending:** GHCR publishing, an enabled GitHub deployment connection, a restore into a separate real Docker stack, a complete EC2 stop/start test after installation, and browser interaction checks of the AWS site. The automated browser preview was blocked, so HTTP/form tests do not establish full client-side UI coverage. Real TLS, delivered email and payments remain outside this first demo.
+- **GitHub settings verified:** the backend `production` environment requires the owner's approval and allows only `main`; `DEPLOY_ENABLED=false`. GitHub Free billing showed $0 billable Actions usage, $0.52 of $12 included compute consumed, and an account-wide $0 Actions budget with usage blocked beyond the budget. This check does not activate image publishing or run a workflow.
+- **Still pending:** pushing the new workflows, GHCR publishing/private image pull authentication, reconciling the host checkout, and exercising a registry-based release. GitHub OIDC deployment is blocked by the account restriction above. Also pending: a restore into a separate real Docker stack, a complete EC2 stop/start test after installation, and browser interaction checks of the AWS site. The automated browser preview was blocked, so HTTP/form tests do not establish full client-side UI coverage. Real TLS, delivered email and payments remain outside this first demo.

@@ -68,7 +68,10 @@ This **replaces** the current database. Orders placed after the backup are lost.
 
 1. Launch and bootstrap a new instance as in [README.md](README.md) (Docker, swapfile, repository, registry login) and put back your private copy of `.env` (the same `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD` are not required, but keep `APP_KEY`).
 2. Copy the backup files onto it, `scripts/deploy.sh` once (it creates an empty, migrated database), then run `scripts/restore.sh ... --yes --no-safety-backup`.
-3. Update `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` for the new address.
+3. Verify the new SSH host. For GitHub deployment to a replacement instance,
+   update the instance ID in `deploy.yml` and its restricted IAM permissions,
+   and attach the SSM instance profile. Starting the same stopped instance
+   keeps its instance ID, so no GitHub deployment setting changes.
 
 ### Rollback versus restore
 

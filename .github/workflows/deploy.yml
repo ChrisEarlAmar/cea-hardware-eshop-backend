@@ -1,67 +1,43 @@
 name: Deploy to EC2
 
-# Manual, gated, and one at a time. Nothing here runs until you deliberately:
-#   1. create the EC2 host and bootstrap it (deploy/README.md),
-#   2. add the secrets and variables listed below,
-#   3. create the "production" environment (add required reviewers there if
-#      you want a second pair of eyes on every release),
-#   4. set the repository variable DEPLOY_ENABLED=true.
-#
-# It deploys exactly the release named in deploy/release.env at the commit you
-# select (the default branch unless you choose another ref): both image tags
-# are reviewed and committed together, so the frontend and API versions that
-# run together are the ones that were released together (deploy/RELEASES.md).
-#
-# Secrets:   DEPLOY_HOST (current public IP or DNS name - the IP changes each
-#            time the instance is stopped and started), DEPLOY_USER,
-#            DEPLOY_SSH_KEY (a dedicated deploy key), DEPLOY_KNOWN_HOSTS
-#            (`ssh-keyscan -H` captured from the trusted host).
-# Variables: DEPLOY_ENABLED=true, DEPLOY_ROOT (e.g. /opt/cea-hardware-eshop).
+# Manual release of the image pair in deploy/release.env. AWS access uses
+# GitHub OIDC and Systems Manager; no SSH key or AWS access key is stored here.
 
 on:
   workflow_dispatch:
-    inputs:
-      skip_backup:
-        description: Skip the pre-deploy backup (not recommended)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# One deployment at a time from GitHub; deploy.sh additionally holds a lock on
-# the host so a manual run cannot overlap either. Never cancel one half-way.
+# Never cancel a deployment half-way. The host lock also covers checkout.
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: vars.DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - name: Configure SSH
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Obtain temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ap-southeast-2
+          allowed-account-ids: '050670421137'
+          role-session-name: eshop-${{ github.run_id }}
+          role-duration-seconds: 1200
+      - name: Deploy the selected release through Systems Manager
         env:
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: Deploy
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
+          DEPLOY_INSTANCE_ID: i-0f6ca8c3f30df43e7
           RELEASE_SHA: ${{ github.sha }}
-          SKIP_BACKUP: ${{ inputs.skip_backup }}
-        run: |
-          flags=""
-          if [ "$SKIP_BACKUP" = "true" ]; then flags="--skip-backup"; fi
-          # The host only needs this repository (compose files and scripts);
-          # the application images come from the registry.
-          ssh -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -eu; cd '$DEPLOY_ROOT/cea-hardware-eshop-backend'; git fetch --prune origin; git checkout --detach '$RELEASE_SHA'; bash ./deploy/scripts/deploy.sh $flags"
+          AWS_PAGER: ''
+        run: python3 deploy/scripts/deploy_ssm.py
