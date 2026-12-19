@@ -167,8 +167,8 @@ It reports the actual SSM command result, including migration/health failures.
 
 ### One-time activation
 
-1. Check GitHub billing and confirm that Actions usage beyond the included
-   allowance is blocked. The private frontend consumes the account's included
+1. Check GitHub billing and confirm that Actions and Packages usage beyond the
+   included allowances is blocked. The private frontend consumes the account's included
    compute allowance. Then set `PUBLISH_IMAGES=true` in both repositories.
    CI supports a manual run from `main` as well as pushes and pull requests;
    publishing happens only for `main` pushes or manual runs with that flag.
@@ -180,7 +180,7 @@ It reports the actual SSM command result, including migration/health failures.
 3. Create the GitHub OIDC provider in IAM with URL
    `https://token.actions.githubusercontent.com` and audience
    `sts.amazonaws.com`, reusing it if it already exists.
-4. Create role/instance profile `cea-eshop-ec2-ssm` using
+4. Reuse role/instance profile `cea-eshop-ec2-ssm`, or create it when rebuilding using
    [ec2-trust.json](aws/ec2-trust.json). Attach only the AWS-managed
    `AmazonSSMManagedInstanceCore` policy and attach the profile to
    `i-0f6ca8c3f30df43e7`. The SSM agent is already installed and enabled.
@@ -287,7 +287,7 @@ Before the first real launch, work through [GO-LIVE.md](GO-LIVE.md).
 
 ## Known limitations
 
-- The storefront's font stylesheet is downloaded from Google Fonts while the frontend image is built (in CI), not on the server. A CI run without internet access to Google Fonts fails at `npm run build`.
+- The storefront bundles its fonts and licenses in source. Its Docker compilation step now runs without networking; dependency installation still needs registry access.
 - The frontend workflow's existing lint step remains advisory (`continue-on-error: true`); its known React hook lint errors are outside these deployment changes. A green workflow does not establish that frontend lint is clean.
 - When Laravel answers 429 or 5xx while a page is rendering, the visitor sees Next.js's error page (the underlying error is in `scripts/dc logs frontend`). That behaviour predates this deployment work and was left as is.
 - Laravel keeps the database queue and cache in MySQL; there is no Redis. That is deliberate for a 2 GiB host.
@@ -298,5 +298,8 @@ Checked on 2026-12-19:
 
 - **Tested locally:** both production image builds; the complete Compose stack with MySQL 8.4; migrations and container health checks; 98 seeded products; registration, login and HttpOnly cookies over HTTP; guest-cart additions with product names and links; the previously failing anchor/sealant pages. Restarting all six running services preserved the products and customer record. A clean backend test snapshot passed 400 tests with 1,177 assertions after the CI environment preparation step. The deployment controller passed nine tests, generated remote shell passed `bash -n`, IAM JSON parsed, and both repositories' workflows passed actionlint 1.7.12 (ShellCheck/Pyflakes integrations disabled).
 - **Verified on AWS:** the existing Sydney `t3.small` resumed on the Free plan; Docker, Compose and 2 GiB swap installed; the pinned images loaded over SSH; the deployment script's `--local-images` path completed migrations and health checks. Public HTTP pages and health endpoints responded; ports 3306, 8080, 3000 and 9000 were unreachable from the deployment computer. Database and uploads use persistent volumes. Subsequent catalog and backup checks are recorded in [GO-LIVE.md](GO-LIVE.md).
-- **GitHub settings verified:** the backend `production` environment requires the owner's approval and allows only `main`; `DEPLOY_ENABLED=false`. GitHub Free billing showed $0 billable Actions usage, $0.52 of $12 included compute consumed, and an account-wide $0 Actions budget with usage blocked beyond the budget. This check does not activate image publishing or run a workflow.
-- **Still pending:** pushing the new workflows, GHCR publishing/private image pull authentication, reconciling the host checkout, and exercising a registry-based release. GitHub OIDC deployment is blocked by the account restriction above. Also pending: a restore into a separate real Docker stack, a complete EC2 stop/start test after installation, and browser interaction checks of the AWS site. The automated browser preview was blocked, so HTTP/form tests do not establish full client-side UI coverage. Real TLS, delivered email and payments remain outside this first demo.
+- **GitHub settings verified:** the backend `production` environment requires the owner's approval and allows only `main`; `DEPLOY_ENABLED=false`. Before the first CI runs, GitHub Free billing showed $0 billable Actions usage and $0.52 of $12 included compute consumed. Account-wide $0 Actions and Packages budgets showed usage blocked beyond the budgets. Both repositories now have `PUBLISH_IMAGES=true`; publishing uses each workflow's built-in token.
+- **GitHub backend CI verified:** [run 50433426783](https://github.com/ChrisEarlAmar/cea-hardware-eshop-backend/actions/runs/50433426783) passed all 400 PHP tests (1,177 assertions), nine deployment-controller tests, the MySQL 8.4 first-install check, and image publication for `1d737c287f896d0a88f55e23b1a2c8d2a09a9e1e`.
+- **GitHub frontend CI verified:** [run 50434767076](https://github.com/ChrisEarlAmar/cea-hardware-eshop-next/actions/runs/50434767076) passed verification and image publication for `dfb3f3463231af291747ca7b349acd7466f85986`. The GHCR package was checked in Brave and is **private**. The first image build hit an upstream Google Fonts parsing failure; this fix bundles the existing fonts with their licenses. Docker compilation passed with `--network=none`, and a non-root production container served all five WOFF2 assets and `/healthz` successfully.
+- **Prepared, not deployed:** `release.env` now pins the two published GitHub images above. EC2's `.deployed-release` still records the first manually loaded pair (`cc69206` / `ae55751`). Public `/healthz` and `/health` returned 200 after the CI setup; no registry-based release was performed.
+- **Still pending:** private image pull authentication on EC2, reconciling the five deployment files copied to the host during the manual install, and exercising a registry-based release. GitHub OIDC deployment is blocked by the account restriction above. Also pending: a restore into a separate real Docker stack, a complete EC2 stop/start test after installation, and browser interaction checks of the AWS site. The automated browser preview was blocked, so HTTP/form tests do not establish full client-side UI coverage. Real TLS, delivered email and payments remain outside this first demo.

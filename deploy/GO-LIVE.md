@@ -74,6 +74,7 @@ were changed by this first deployment. CI/CD setup follows separately.
 |---|---|---|
 | Free plan and credits confirmed | 2026-12-19 | Free plan; $98.76 credits and 166 days remaining before startup |
 | GitHub deployment access | 2026-12-19 | EC2 SSM role attached; agent acquired role credentials. OIDC provider blocked by advanced-feature restriction; no upgrade and no GitHub deployment role created. Deployment remains disabled. |
+| CI image publishing | 2026-12-19 | Backend and frontend verification/build/publish passed. Frontend package verified private; new image pair pinned as a candidate, not deployed. See README for run links. |
 | First install on a fresh instance | 2026-12-19 | Existing clean host bootstrapped; migrations, catalog and service health passed; staff account pending |
 | 3306 and 8080 unreachable from the internet | 2026-12-19 | Confirmed from deployment computer; 3000 and 9000 also unreachable |
 | Backup copied off the instance and restored elsewhere | 2026-12-19 | Copy, checksums and archive checks passed; full restore pending |

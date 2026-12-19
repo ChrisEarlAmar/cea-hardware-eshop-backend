@@ -36,6 +36,15 @@ During a deployment the database migrates first, then the new API and storefront
 
 **Rollback changes images, never data.** Migrations that already ran stay applied. This is why the additive rule above matters. If a release shipped a destructive migration, or wrote bad data, an image rollback is not enough: restore the "pre-deploy" backup that `deploy.sh` took just before migrating (see [RECOVERY.md](RECOVERY.md)). That also discards everything customers did after that backup, so the decision is yours and should be made deliberately.
 
+## Prepared release (not deployed)
+
+`release.env` selects the first GitHub-published pair: API `1d737c2` and
+storefront `dfb3f34` (full `sha-` tags are in the manifest). The storefront
+package was verified private. CI evidence and the remaining registry-login
+and host-checkout setup are recorded in [README.md](README.md#verification-status).
+This candidate has not been applied to EC2. Its running release remains the
+first entry below until a deployment updates the host's `.deployed-release`.
+
 ## Release log
 
 Add a line for each production release (newest first).
